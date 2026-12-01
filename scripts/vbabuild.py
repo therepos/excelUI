@@ -5,7 +5,7 @@ Usage:
     - <xlam> is used as the shell (sheets, styles, references) and is overwritten.
     - Every *.bas / *.cls in <src_dir> becomes a VBA module (file order = project order,
       ThisWorkbook/Sheet* document modules first).
-    - <src_dir>/<name>.xml (if present) replaces customUI/customUI14.xml.
+    - The single *.xml in <src_dir> (if present) replaces customUI/customUI14.xml.
 Note: Writes a source-only VBA project (no compiled p-code). Office recompiles the
       source on first open, as it does for files saved by LibreOffice. Dependency of ci-excelUI.yml
 """
@@ -281,7 +281,8 @@ def main():
         sys.exit(1)
     src_dir, xlam = sys.argv[1], sys.argv[2]
     mods = load_modules(src_dir)
-    xml_path = os.path.join(src_dir, os.path.splitext(os.path.basename(xlam))[0] + ".xml")
+    xmls = [f for f in os.listdir(src_dir) if f.lower().endswith(".xml")]
+    xml_path = os.path.join(src_dir, xmls[0]) if len(xmls) == 1 else ""
 
     with zipfile.ZipFile(xlam) as zin:
         items = [(i, zin.read(i.filename)) for i in zin.infolist()]
