@@ -1,15 +1,18 @@
-# irm "https://github.com/therepos/excelUI/raw/main/scripts/setup.ps1?$(Get-Random)" | iex
 # Purpose: Install, update or remove the excelUI, excelEY and wordUI Office add-ins
 # =============================================================================
 # Usage:
-#   1-3 = Add-in     excelUI, excelEY or wordUI; then 1 = Install or Update, 2 = Remove
-#   0   = Exit
-#   No menu:         & ([scriptblock]::Create((irm <the address above>))) -Product excelUI -Action install
+#   <name>setup.cmd  double-click (from the release zip): this script for one add-in
+#   1 = Install      or Update when it is installed
+#   2 = Remove
+#   0 = Exit
+#   -Product <name>  that add-in's menu; with -Action install|remove no menu at all
+#   no parameters    a menu of all three add-ins
 #
 # Note:
 #   No admin. Downloads the add-in from its latest GitHub release. Excel add-ins go to the AddIns folder
 #   and are set to load at start (Options OPEN value); wordUI goes to Word's STARTUP folder.
-#   The Office app must be closed. This is the only copy: wordUI is installed from here too.
+#   The Office app must be closed. This is the only copy of the installer: each release packs it into
+#   <name>setup.cmd with scripts/mksetup.ps1 (wordUI's release fetches it from here).
 # =============================================================================
 param([string]$Product = '', [string]$Action = '')
 
@@ -435,27 +438,30 @@ function Remove-Addin($a) {
 #  MENUS
 # =====================================================================
 # Returns 'quit' when Exit was chosen
-function Show-Addin($a) {
+# -Root: the add-in's menu is the main menu (started for one add-in), so it has no Back
+function Show-Addin($a, [bool]$Root) {
     $last = '1'
+    $head = if ($Root) { $Title } else { "$Title > $($a.Name)" }
     while ($true) {
         $installed = Test-Installed $a
         $latest = Get-Latest $a
         $verb = if ($installed) { 'Update' } else { 'Install' }
         Clear-Host
-        Write-Banner "$Title > $($a.Name)"
+        Write-Banner $head
+        if ($Root) { Say "  Version $Version" 'Gray' }
         Say "  $($a.Name) for $($a.App): $(Get-StatusText $a)" 'Gray'
         Write-Host ''
         Write-Option '1' "$verb$(if ($latest) { "   [$($latest.Version)]" })"
         Write-Option '2' 'Remove'
-        Write-Option '3' 'Back'
+        if (-not $Root) { Write-Option '3' 'Back' }
         Write-Option '0' 'Exit'
         Write-Host ''
-        $k = Read-MenuKey 'Choose 0-3' '0123' $last
+        $k = if ($Root) { Read-MenuKey 'Choose 0-2' '012' $last } else { Read-MenuKey 'Choose 0-3' '0123' $last }
         if ($k -eq '0') { return 'quit' }
         if ($k -eq '3') { return }
         $last = $k
         if ($k -eq '1') {
-            $screen = "$Title > $($a.Name) > $verb"
+            $screen = "$head > $verb"
             $w = Wait-AppClosed $screen $a
             if ($w -eq 'quit') { return 'quit' }
             if ($w -eq 'back') { continue }
@@ -463,7 +469,7 @@ function Show-Addin($a) {
             Write-Banner $screen
             [void](Install-Addin $a)
         } else {
-            $screen = "$Title > $($a.Name) > Remove"
+            $screen = "$head > Remove"
             Clear-Host
             Write-Banner $screen
             if (-not $installed) { Say "  $($a.Name) is not installed." 'Yellow' }
@@ -479,17 +485,22 @@ function Show-Addin($a) {
             }
         }
         if ((Read-Footer) -eq '0') { return 'quit' }
-        return
+        if (-not $Root) { return }
     }
 }
 
 if ($Product) {
-    # No menu: one add-in, one action, then the prompt
     $a = $Addins | Where-Object { $_.Name -ieq $Product } | Select-Object -First 1
     if (-not $a) { Say "  Unknown add-in '$Product'. Use: $(($Addins | ForEach-Object { $_.Name }) -join ', ')" 'Red' }
     elseif ($Action -ieq 'remove') { [void](Remove-Addin $a) }
-    elseif (-not $Action -or $Action -ieq 'install' -or $Action -ieq 'update') { [void](Install-Addin $a) }
-    else { Say "  Unknown action '$Action'. Use: install, remove" 'Red' }
+    elseif ($Action -ieq 'install' -or $Action -ieq 'update') { [void](Install-Addin $a) }
+    elseif ($Action) { Say "  Unknown action '$Action'. Use: install, remove" 'Red' }
+    else {
+        # Started for one add-in (<name>setup.cmd): its menu is the whole tool
+        $Title = "$($a.Name.ToUpper()) SETUP"
+        try { $Host.UI.RawUI.WindowTitle = "$($a.Name) Setup" } catch {}
+        [void](Show-Addin $a $true)
+    }
 } else {
     $last = ''
     while ($true) {
@@ -506,7 +517,7 @@ if ($Product) {
         $choice = Read-MenuKey "Choose 0-$($Addins.Count)" '0123'.Substring(0, $Addins.Count + 1) $last
         if ($choice -eq '0') { break }
         $last = $choice
-        $result = Show-Addin $Addins[[int]$choice - 1]
+        $result = Show-Addin $Addins[[int]$choice - 1] $false
         if (@($result) -contains 'quit') { break }
     }
 }

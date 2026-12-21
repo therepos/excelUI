@@ -1,12 +1,10 @@
 ## Usage
 
-Paste into PowerShell (no admin, Excel closed):
+1. Download the latest [release](https://github.com/therepos/excelUI/releases/excelUI/latest/download/excelUI.zip).
+2. Unzip it and double-click `excelUIsetup.cmd`, then press `1` to install (or update). Press `2` to remove.
+3. The add-in is placed in `%APPDATA%\Microsoft\AddIns` and loads when Excel starts.
 
-```powershell
-irm https://github.com/therepos/excelUI/raw/main/scripts/setup.ps1 | iex
-```
-
-Pick `excelUI`, `excelEY` or `wordUI`, then Install, Update or Remove. The add-in is downloaded from its latest release into `%APPDATA%\Microsoft\AddIns` and set to load when Excel starts.
+The installer is one script, `scripts/setup.ps1`, shared by excelUI, excelEY and wordUI. Each release packs it into `<name>setup.cmd`.
 
 ## Updating the add-in
 
