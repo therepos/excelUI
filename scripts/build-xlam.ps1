@@ -27,19 +27,14 @@ $xmls = @(Get-ChildItem -Path $srcPath -File -Filter *.xml)
 if ($xmls.Count -ne 1) { throw "Expected exactly one .xml (the ribbon) in $SrcDir, found $($xmls.Count)." }
 $ribbonFile = $xmls[0].FullName
 
-$modules = @()   # each: Name, Kind (std|class|doc), Path, Code (doc only)
+$modules = @()   # each: Name, Kind (std|class|doc), Code (Attribute lines stripped)
 foreach ($f in $codeFiles) {
     $text = [IO.File]::ReadAllText($f.FullName, [Text.UTF8Encoding]::new($false))
     $name = ([regex]::Match($text, '(?m)^Attribute\s+VB_Name\s*=\s*"([^"]+)"')).Groups[1].Value
     if (-not $name) { $name = $f.BaseName }
-    $isDoc = $text -match '(?m)^Attribute\s+VB_Base'
-    if ($isDoc) {
-        $lines = @($text -split "`r`n|`n|`r" | Where-Object { $_ -notmatch '^Attribute VB_' })
-        $modules += [pscustomobject]@{ Name = $name; Kind = "doc"; Path = $f.FullName; Code = ($lines -join "`r`n").TrimEnd() }
-    } else {
-        $kind = if ($f.Extension -ieq ".cls") { "class" } else { "std" }
-        $modules += [pscustomobject]@{ Name = $name; Kind = $kind; Path = $f.FullName; Code = $null }
-    }
+    $kind = if ($text -match '(?m)^Attribute\s+VB_Base') { "doc" } elseif ($f.Extension -ieq ".cls") { "class" } else { "std" }
+    $lines = @($text -split "`r`n|`n|`r" | Where-Object { $_ -notmatch '^Attribute VB_' })
+    $modules += [pscustomobject]@{ Name = $name; Kind = $kind; Code = ($lines -join "`r`n").TrimEnd() }
 }
 Write-Host "Sources: $(( $modules | ForEach-Object { '{0}({1})' -f $_.Name, $_.Kind }) -join ', ')"
 
@@ -48,8 +43,7 @@ $ribbonText = [IO.File]::ReadAllText($ribbonFile)
 [xml]$ribbonXml = $ribbonText
 $subs = @{}
 foreach ($m in $modules) {
-    $t = if ($m.Code) { $m.Code } else { [IO.File]::ReadAllText($m.Path) }
-    foreach ($mm in [regex]::Matches($t, '(?im)^[ \t]*(?:Public[ \t]+|Private[ \t]+|Friend[ \t]+)?(?:Sub|Function)[ \t]+(\w+)')) {
+    foreach ($mm in [regex]::Matches($m.Code, '(?im)^[ \t]*(?:Public[ \t]+|Private[ \t]+|Friend[ \t]+)?(?:Sub|Function)[ \t]+(\w+)')) {
         $subs[$mm.Groups[1].Value] = $true
     }
 }
@@ -99,25 +93,34 @@ try {
         throw "Cannot reach the VBA project. Enable 'Trust access to the VBA project object model' in Excel. ($($_.Exception.Message))"
     }
 
-    # Clean slate: drop every standard/class module (documents stay)
+    # Reconcile modules by name, replacing code in place (never Import, whose
+    # name handling races with a just-removed same-named module).
+    $want = @{}; foreach ($m in $modules) { $want[$m.Name] = $true }
+    # Drop standard/class modules that are no longer in the source (documents stay).
     foreach ($c in @($proj.VBComponents)) {
-        if ($c.Type -eq $ctStd -or $c.Type -eq $ctClass) { $proj.VBComponents.Remove($c) }
+        if (($c.Type -eq $ctStd -or $c.Type -eq $ctClass) -and -not $want.ContainsKey($c.Name)) {
+            Write-Host "Module: remove  $($c.Name) (no source)"
+            $proj.VBComponents.Remove($c)
+        }
     }
-    # Document modules: replace code in place
-    foreach ($m in ($modules | Where-Object Kind -eq "doc")) {
+    foreach ($m in $modules) {
         $comp = $null
         foreach ($c in $proj.VBComponents) { if ($c.Name -ieq $m.Name) { $comp = $c } }
-        if (-not $comp) { throw "Document module '$($m.Name)' not found in the shell add-in." }
-        if ($comp.Type -ne $ctDocument) { throw "'$($m.Name)' is not a document module in the shell." }
+        if ($m.Kind -eq "doc") {
+            if (-not $comp) { throw "Document module '$($m.Name)' not found in the shell add-in." }
+            if ($comp.Type -ne $ctDocument) { throw "'$($m.Name)' is not a document module in the shell." }
+        } else {
+            $wantType = if ($m.Kind -eq "class") { $ctClass } else { $ctStd }
+            if ($comp -and $comp.Type -ne $wantType) { $proj.VBComponents.Remove($comp); $comp = $null }
+            if (-not $comp) {
+                $comp = $proj.VBComponents.Add($wantType)
+                $comp.Name = $m.Name
+            }
+        }
         $cm = $comp.CodeModule
         if ($cm.CountOfLines -gt 0) { $cm.DeleteLines(1, $cm.CountOfLines) }
         $cm.AddFromString($m.Code)
-        Write-Host "Module: doc     $($m.Name)"
-    }
-    # Standard / class modules: import fresh (VB_Name inside the file governs the name)
-    foreach ($m in ($modules | Where-Object Kind -ne "doc")) {
-        $proj.VBComponents.Import($m.Path) | Out-Null
-        Write-Host "Module: import  $($m.Name) ($($m.Kind))"
+        Write-Host ("Module: {0,-6} {1}" -f $m.Kind, $m.Name)
     }
 
     # Compile. A compile error opens a dialog nobody can answer, so a watchdog
